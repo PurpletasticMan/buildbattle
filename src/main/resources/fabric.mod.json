@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "buildbattle",
+	"version": "${version}",
+	"name": "Build Battle Maker",
+	"description": "Circular build battle arenas, a topic pipe, build zones with a separate creative inventory, and voting.",
+	"authors": ["You"],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["com.buildbattle.BuildBattleMod"]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}
