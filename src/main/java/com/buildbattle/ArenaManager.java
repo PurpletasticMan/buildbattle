@@ -1,0 +1,326 @@
+package com.buildbattle;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/** The circular arena, its plots, the pipe in the middle and the topic. Saved to <world>/buildbattle_arena.json */
+public final class ArenaManager {
+	public static final List<String> COLORS = List.of(
+			"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+			"light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black");
+
+	private static final Map<String, String> HEX = Map.ofEntries(
+			Map.entry("white", "#FFFFFF"), Map.entry("orange", "#F9801D"), Map.entry("magenta", "#C74EBD"),
+			Map.entry("light_blue", "#3AB3DA"), Map.entry("yellow", "#FED83D"), Map.entry("lime", "#80C71F"),
+			Map.entry("pink", "#F38BAA"), Map.entry("gray", "#8B9396"), Map.entry("light_gray", "#9D9D97"),
+			Map.entry("cyan", "#169C9C"), Map.entry("purple", "#8932B8"), Map.entry("blue", "#5A6BFF"),
+			Map.entry("brown", "#A8683A"), Map.entry("green", "#5E7C16"), Map.entry("red", "#B02E26"),
+			Map.entry("black", "#AAAAAA"));
+
+	private static boolean exists;
+	private static String dimKey = "";
+	private static String dimId = "minecraft:overworld";
+	private static int cx;
+	private static int floorY;
+	private static int cz;
+	private static int radius;
+	private static String topic = "";
+	private static final List<String> PLOT_COLORS = new ArrayList<>();
+	private static final Map<UUID, Integer> ASSIGN = new HashMap<>();
+	private static long topicCounter;
+
+	private static MinecraftServer loadedFor;
+	private static Path file;
+
+	private ArenaManager() {}
+
+	// ---------------------------------------------------------------- saving
+
+	private static void ensureLoaded(MinecraftServer server) {
+		if (loadedFor == server) return;
+		loadedFor = server;
+		exists = false;
+		PLOT_COLORS.clear();
+		ASSIGN.clear();
+		topic = "";
+		file = server.getWorldPath(LevelResource.ROOT).resolve("buildbattle_arena.json");
+		if (!Files.exists(file)) return;
+		try {
+			JsonObject o = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+			exists = o.get("exists").getAsBoolean();
+			dimKey = o.get("dimKey").getAsString();
+			dimId = o.get("dimId").getAsString();
+			cx = o.get("cx").getAsInt();
+			floorY = o.get("floorY").getAsInt();
+			cz = o.get("cz").getAsInt();
+			radius = o.get("radius").getAsInt();
+			topic = o.get("topic").getAsString();
+			for (JsonElement e : o.getAsJsonArray("colors")) PLOT_COLORS.add(e.getAsString());
+			for (Map.Entry<String, JsonElement> e : o.getAsJsonObject("assign").entrySet()) {
+				ASSIGN.put(UUID.fromString(e.getKey()), e.getValue().getAsInt());
+			}
+		} catch (Exception e) {
+			BuildBattleMod.LOGGER.error("Could not read {}", file, e);
+		}
+	}
+
+	private static void save() {
+		if (file == null) return;
+		JsonObject o = new JsonObject();
+		o.addProperty("exists", exists);
+		o.addProperty("dimKey", dimKey);
+		o.addProperty("dimId", dimId);
+		o.addProperty("cx", cx);
+		o.addProperty("floorY", floorY);
+		o.addProperty("cz", cz);
+		o.addProperty("radius", radius);
+		o.addProperty("topic", topic);
+		JsonArray colors = new JsonArray();
+		for (String c : PLOT_COLORS) colors.add(c);
+		o.add("colors", colors);
+		JsonObject assign = new JsonObject();
+		for (Map.Entry<UUID, Integer> e : ASSIGN.entrySet()) {
+			assign.addProperty(e.getKey().toString(), e.getValue());
+		}
+		o.add("assign", assign);
+		try {
+			Files.writeString(file, o.toString());
+		} catch (IOException e) {
+			BuildBattleMod.LOGGER.error("Could not save {}", file, e);
+		}
+	}
+
+	// ---------------------------------------------------------------- reading the arena
+
+	public static boolean exists(MinecraftServer server) {
+		ensureLoaded(server);
+		return exists;
+	}
+
+	/** {centerX, floorY, centerZ, radius} */
+	public static int[] bounds() {
+		return new int[] {cx, floorY, cz, radius};
+	}
+
+	public static String dimKey() {
+		return dimKey;
+	}
+
+	public static String dimId() {
+		return dimId;
+	}
+
+	public static String topic() {
+		return topic;
+	}
+
+	public static String plotHex(UUID id) {
+		Integer index = ASSIGN.get(id);
+		if (index == null || index >= PLOT_COLORS.size()) return "#FFFFFF";
+		return HEX.get(PLOT_COLORS.get(index));
+	}
+
+	public static boolean isPipe(MinecraftServer server, String key, BlockPos pos) {
+		ensureLoaded(server);
+		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + 1 && pos.getZ() == cz;
+	}
+
+	// ---------------------------------------------------------------- /buildbattlearena setup
+
+	private static String blockAt(int dx, int dz, int r, int n, double sector, List<String> colors) {
+		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
+		if (d > r + 0.5) return null;                       // outside the circle
+		if (d <= 3.5) return "minecraft:smooth_stone";     // the hub around the pipe
+		if (d > r - 0.5) return "minecraft:polished_blackstone"; // the outer rim
+
+		// dividing lines between the plots
+		for (int k = 0; k < n; k++) {
+			double a = k * sector;
+			double along = dx * Math.cos(a) + dz * Math.sin(a);
+			double across = Math.abs(-dx * Math.sin(a) + dz * Math.cos(a));
+			if (along > 0 && across < 0.6) return "minecraft:polished_blackstone";
+		}
+
+		double angle = Math.atan2(dz, dx);
+		if (angle < 0) angle += 2 * Math.PI;
+		int index = Math.min(n - 1, (int) (angle / sector));
+		return "minecraft:" + colors.get(index) + "_concrete";
+	}
+
+	public static BuildBattleMod.Result setup(MinecraftServer server, ServerPlayer player, List<String> colors) {
+		ensureLoaded(server);
+		int n = colors.size();
+		if (n < 2 || n > 8) return new BuildBattleMod.Result(false, "Use between 2 and 8 colors.");
+
+		int r = (int) Math.round(14 * Math.sqrt(n));
+		BlockPos p = player.blockPosition();
+		int x0 = p.getX();
+		int z0 = p.getZ();
+		int y = p.getY() - 1; // the floor you are standing on
+		String key = player.level().dimension().toString();
+		String id = BuildBattleMod.dimId(key);
+		String in = "execute in " + id + " run ";
+		double sector = 2 * Math.PI / n;
+
+		BuildBattleMod.ok(server, "kill @e[tag=buildbattle_pipe]");
+
+		// the floor, one row at a time, joining neighbouring blocks of the same kind into one fill
+		for (int dz = -r; dz <= r; dz++) {
+			String current = null;
+			int start = 0;
+			for (int dx = -r; dx <= r + 1; dx++) {
+				String block = dx <= r ? blockAt(dx, dz, r, n, sector, colors) : null;
+				if (!Objects.equals(block, current)) {
+					if (current != null) {
+						BuildBattleMod.ok(server, in + "fill " + (x0 + start) + " " + y + " " + (z0 + dz) + " "
+								+ (x0 + dx - 1) + " " + y + " " + (z0 + dz) + " " + current);
+					}
+					current = block;
+					start = dx;
+				}
+			}
+		}
+
+		// the pipe in the middle, with an invisible box around it that catches right-clicks
+		BuildBattleMod.ok(server, in + "fill " + x0 + " " + (y + 1) + " " + z0 + " "
+				+ x0 + " " + (y + 5) + " " + z0 + " minecraft:iron_block");
+		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (y + 6) + " " + z0 + " minecraft:lightning_rod");
+		BuildBattleMod.ok(server, in + "summon minecraft:interaction "
+				+ BuildBattleMod.num(x0 + 0.5) + " " + (y + 1) + " " + BuildBattleMod.num(z0 + 0.5)
+				+ " {Tags:[\"buildbattle_pipe\"],width:1.8f,height:7.0f,response:1b}");
+
+		// step the op out of the pipe
+		BuildBattleMod.ok(server, in + "tp " + player.getUUID() + " "
+				+ BuildBattleMod.num(x0 + 4.5) + " " + (y + 1) + " " + BuildBattleMod.num(z0 + 0.5));
+
+		exists = true;
+		dimKey = key;
+		dimId = id;
+		cx = x0;
+		floorY = y;
+		cz = z0;
+		radius = r;
+		PLOT_COLORS.clear();
+		PLOT_COLORS.addAll(colors);
+		ASSIGN.clear();
+		save();
+
+		return new BuildBattleMod.Result(true, "Arena built: " + n + " plots, " + (2 * r + 1)
+				+ " blocks across. Next: /buildbattlearena assign, and /setzone arena.");
+	}
+
+	// ---------------------------------------------------------------- /buildbattlearena assign
+
+	public static BuildBattleMod.Result assign(MinecraftServer server) {
+		ensureLoaded(server);
+		if (!exists) {
+			return new BuildBattleMod.Result(false,
+					"There is no arena yet. Stand in a superflat world and run /buildbattlearena setup <colors>.");
+		}
+
+		List<ServerPlayer> players = new ArrayList<>();
+		for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+			if (!BuildBattleMod.isOp(p)) players.add(p);
+		}
+		if (players.isEmpty()) {
+			return new BuildBattleMod.Result(false, "There are no non-op players online to assign.");
+		}
+
+		int n = PLOT_COLORS.size();
+		double sector = 2 * Math.PI / n;
+		String in = "execute in " + dimId + " run ";
+		ASSIGN.clear();
+
+		for (int i = 0; i < players.size() && i < n; i++) {
+			ServerPlayer p = players.get(i);
+			ASSIGN.put(p.getUUID(), i);
+
+			double a = (i + 0.5) * sector;
+			double x = cx + 0.5 + 0.6 * radius * Math.cos(a);
+			double z = cz + 0.5 + 0.6 * radius * Math.sin(a);
+			BuildBattleMod.ok(server, in + "tp " + p.getUUID() + " " + BuildBattleMod.num(x) + " " + (floorY + 1)
+					+ " " + BuildBattleMod.num(z) + " facing " + BuildBattleMod.num(cx + 0.5) + " " + (floorY + 2)
+					+ " " + BuildBattleMod.num(cz + 0.5));
+
+			String hex = HEX.get(PLOT_COLORS.get(i));
+			String colorName = PLOT_COLORS.get(i).replace('_', ' ');
+			BuildBattleMod.ok(server, "title " + p.getUUID() + " times 10 60 20");
+			BuildBattleMod.ok(server, "title " + p.getUUID() + " subtitle {text:\"You are " + colorName
+					+ "\",color:\"" + hex + "\"}");
+			BuildBattleMod.ok(server, "title " + p.getUUID() + " title {text:\"Build Battle!\",color:\"gold\",bold:true}");
+		}
+		save();
+
+		String message = "Assigned " + Math.min(players.size(), n) + " players to plots.";
+		if (players.size() > n) {
+			message += " " + (players.size() - n) + " players have no plot (there are only " + n + " colors).";
+		}
+		return new BuildBattleMod.Result(true, message);
+	}
+
+	// ---------------------------------------------------------------- the topic
+
+	public static BuildBattleMod.Result setTopic(MinecraftServer server, String text) {
+		ensureLoaded(server);
+		String cleaned = text.trim();
+		if (cleaned.length() > 80) cleaned = cleaned.substring(0, 80);
+		topic = cleaned;
+		save();
+		return new BuildBattleMod.Result(true, "Topic set to: " + topic);
+	}
+
+	private static String transformation(double rise, double scale) {
+		String s = String.format(java.util.Locale.ROOT, "%.3f", scale) + "f";
+		return "transformation:{left_translation:[0f," + String.format(java.util.Locale.ROOT, "%.3f", rise)
+				+ "f,0f],right_translation:[0f,0f,0f],left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],"
+				+ "scale:[" + s + "," + s + "," + s + "]}";
+	}
+
+	/** The topic appears above the pipe, flies up into the sky and disappears. */
+	public static void showTopic(MinecraftServer server) {
+		ensureLoaded(server);
+		if (!exists) return;
+		String text = topic.isEmpty() ? "No topic yet!" : topic;
+		String tag = "bbtopic" + (++topicCounter);
+		String in = "execute in " + dimId + " run ";
+		String at = BuildBattleMod.num(cx + 0.5) + " " + BuildBattleMod.num(floorY + 7.5) + " "
+				+ BuildBattleMod.num(cz + 0.5);
+
+		BuildBattleMod.ok(server, in + "summon minecraft:text_display " + at + " {Tags:[\"buildbattle_topic\",\""
+				+ tag + "\"],billboard:\"center\",interpolation_duration:80," + transformation(0, 3)
+				+ ",text:[{text:\"BUILD TOPIC\\n\",color:\"gray\"},{text:\"" + BuildBattleMod.esc(text)
+				+ "\",color:\"gold\",bold:true}]}");
+		BuildBattleMod.schedule(2, "data merge entity @e[tag=" + tag + ",limit=1] {start_interpolation:0,"
+				+ "interpolation_duration:80," + transformation(14, 3) + "}");
+		BuildBattleMod.schedule(110, "kill @e[tag=" + tag + "]");
+	}
+
+	/** Shift + right-click on the pipe (ops): a screen with a text box for the topic. */
+	public static void openTopicDialog(MinecraftServer server, ServerPlayer player) {
+		ensureLoaded(server);
+		BuildBattleMod.ok(server, "dialog show " + player.getUUID()
+				+ " {type:\"minecraft:confirmation\",title:{text:\"Set the build topic\",color:\"gold\"},"
+				+ "can_close_with_escape:true,"
+				+ "inputs:[{type:\"minecraft:text\",key:\"topic\",label:\"Topic\",width:300,max_length:80,initial:\""
+				+ BuildBattleMod.esc(topic) + "\"}],"
+				+ "yes:{label:{text:\"Set topic\",color:\"green\"},action:{type:\"minecraft:dynamic/run_command\","
+				+ "template:\"buildbattlearena topic $(topic)\"}},"
+				+ "no:{label:{text:\"Cancel\",color:\"red\"}}}");
+	}
+}
