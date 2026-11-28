@@ -1,0 +1,39 @@
+{
+	"parent": "minecraft:block/block",
+	"textures": {
+		"particle": "minecraft:block/lime_concrete",
+		"pipe": "minecraft:block/lime_concrete",
+		"hole": "minecraft:block/black_concrete"
+	},
+	"elements": [
+		{
+			"from": [2, 0, 2],
+			"to": [14, 10, 14],
+			"faces": {
+				"north": { "texture": "#pipe" },
+				"east": { "texture": "#pipe" },
+				"south": { "texture": "#pipe" },
+				"west": { "texture": "#pipe" }
+			}
+		},
+		{
+			"from": [1, 10, 1],
+			"to": [15, 16, 15],
+			"faces": {
+				"north": { "texture": "#pipe" },
+				"east": { "texture": "#pipe" },
+				"south": { "texture": "#pipe" },
+				"west": { "texture": "#pipe" },
+				"up": { "texture": "#pipe" },
+				"down": { "texture": "#pipe" }
+			}
+		},
+		{
+			"from": [3, 15.9, 3],
+			"to": [13, 16.05, 13],
+			"faces": {
+				"up": { "texture": "#hole" }
+			}
+		}
+	]
+}
