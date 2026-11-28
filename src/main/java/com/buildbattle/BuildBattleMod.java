@@ -56,6 +56,8 @@ public class BuildBattleMod implements ModInitializer {
 		ServerTickEvents.END_SERVER_TICK.register(BuildBattleMod::tick);
 		UseEntityCallback.EVENT.register((player, level, hand, entity, hitResult) ->
 				useEntity(player, level, hand, entity));
+		PipeBlocks.register();
+		UseBlockCallback.EVENT.register(PipeBlocks::useBlock);
 		UseBlockCallback.EVENT.register(ZoneManager::useBlock);
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
 				ZoneManager.allowBreak(level, player, pos));
