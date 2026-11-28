@@ -197,13 +197,10 @@ public final class ArenaManager {
 			}
 		}
 
-		// the pipe in the middle, with an invisible box around it that catches right-clicks
+		// the pipe in the middle: the Build Battle Pipe block (first clear anything left from an older arena)
 		BuildBattleMod.ok(server, in + "fill " + x0 + " " + (y + 1) + " " + z0 + " "
-				+ x0 + " " + (y + 5) + " " + z0 + " minecraft:iron_block");
-		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (y + 6) + " " + z0 + " minecraft:lightning_rod");
-		BuildBattleMod.ok(server, in + "summon minecraft:interaction "
-				+ BuildBattleMod.num(x0 + 0.5) + " " + (y + 1) + " " + BuildBattleMod.num(z0 + 0.5)
-				+ " {Tags:[\"buildbattle_pipe\"],width:1.8f,height:7.0f,response:1b}");
+				+ x0 + " " + (y + 7) + " " + z0 + " minecraft:air");
+		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (y + 1) + " " + z0 + " buildbattle:build_battle_pipe");
 
 		// step the op out of the pipe
 		BuildBattleMod.ok(server, in + "tp " + player.getUUID() + " "
