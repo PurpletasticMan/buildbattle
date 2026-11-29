@@ -1,0 +1,6 @@
+{
+	"model": {
+		"type": "minecraft:model",
+		"model": "buildbattle:block/build_battle_pipe"
+	}
+}
