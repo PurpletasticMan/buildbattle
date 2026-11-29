@@ -22,13 +22,13 @@ import net.minecraft.world.phys.BlockHitResult;
 
 import java.util.Locale;
 
-/** The Build Battle Pipe block: a green warp pipe that shows the topic when you right-click it. */
+/** The Build Battle Pipe: a green warp pipe block. Right-click it (or right-click with it in hand) to reveal the topic. */
 public final class PipeBlocks {
 	public static Block PIPE;
 	public static BlockItem PIPE_ITEM;
 
 	private static long topicCounter;
-	private static long lastFly = -1000;
+	private static long lastReveal = -1000;
 
 	private PipeBlocks() {}
 
@@ -50,7 +50,7 @@ public final class PipeBlocks {
 		CreativeModeTabEvents.modifyOutputEvent(opTab).register(output -> output.accept(PIPE_ITEM));
 	}
 
-	/** Right-click on a block (both hands, both sides). Only reacts to the pipe. */
+	/** Right-click on a placed pipe: the topic appears. Shift + right-click (ops): the set-topic screen. */
 	public static InteractionResult useBlock(Player player, Level level, InteractionHand hand, BlockHitResult hit) {
 		if (PIPE == null || !level.getBlockState(hit.getBlockPos()).is(PIPE)) return InteractionResult.PASS;
 
@@ -62,7 +62,26 @@ public final class PipeBlocks {
 			if (sp.isShiftKeyDown() && BuildBattleMod.isOp(sp)) {
 				ArenaManager.openTopicDialog(server, sp);
 			} else {
-				flyTopic(server, BuildBattleMod.dimId(level.dimension().toString()), hit.getBlockPos());
+				BlockPos pos = hit.getBlockPos();
+				reveal(server, BuildBattleMod.dimId(level.dimension().toString()),
+						pos.getX() + 0.5, pos.getY() + 1.4, pos.getZ() + 0.5);
+			}
+		}
+		return InteractionResult.SUCCESS;
+	}
+
+	/** Right-click in the air with the pipe item in your hand: the same, above you. */
+	public static InteractionResult useItem(Player player, Level level, InteractionHand hand) {
+		if (PIPE_ITEM == null || !player.getItemInHand(hand).is(PIPE_ITEM)) return InteractionResult.PASS;
+		if (hand != InteractionHand.MAIN_HAND) return InteractionResult.SUCCESS;
+
+		if (player instanceof ServerPlayer sp) {
+			MinecraftServer server = BuildBattleMod.serverOf(sp);
+			if (sp.isShiftKeyDown() && BuildBattleMod.isOp(sp)) {
+				ArenaManager.openTopicDialog(server, sp);
+			} else {
+				reveal(server, BuildBattleMod.dimId(level.dimension().toString()),
+						sp.getX(), sp.getY() + 2.5, sp.getZ());
 			}
 		}
 		return InteractionResult.SUCCESS;
@@ -75,10 +94,10 @@ public final class PipeBlocks {
 				+ "scale:[" + s + "," + s + "," + s + "]}";
 	}
 
-	/** The topic pops out of the pipe with sparkles, flies up into the sky and disappears. */
-	private static void flyTopic(MinecraftServer server, String dimId, BlockPos pos) {
-		if (BuildBattleMod.ticks - lastFly < 40) return; // wait for the last one to finish
-		lastFly = BuildBattleMod.ticks;
+	/** A big red title for everyone, fireworks, and the topic flying up into the sky. */
+	private static void reveal(MinecraftServer server, String dimId, double x, double y, double z) {
+		if (BuildBattleMod.ticks - lastReveal < 40) return; // wait for the last one to finish
+		lastReveal = BuildBattleMod.ticks;
 
 		ArenaManager.exists(server); // makes sure the saved topic is loaded
 		String topic = ArenaManager.topic();
@@ -86,12 +105,15 @@ public final class PipeBlocks {
 		String tag = "bbtopic" + (++topicCounter);
 		String in = "execute in " + dimId + " run ";
 
-		double x = pos.getX() + 0.5;
-		double y = pos.getY() + 1.4;
-		double z = pos.getZ() + 0.5;
 		String at = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y) + " " + BuildBattleMod.num(z);
 		String high = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y + 6) + " " + BuildBattleMod.num(z);
 
+		// big red title on every player's screen
+		BuildBattleMod.ok(server, "title @a times 10 70 20");
+		BuildBattleMod.ok(server, "title @a subtitle {text:\"BUILD BATTLE TOPIC\",color:\"gray\"}");
+		BuildBattleMod.ok(server, "title @a title {text:\"" + BuildBattleMod.esc(text) + "\",color:\"red\",bold:true}");
+
+		// fireworks and the flying text
 		BuildBattleMod.ok(server, in + "particle minecraft:firework " + at + " 0.3 0.6 0.3 0.12 50 force");
 		BuildBattleMod.ok(server, in + "playsound minecraft:entity.firework_rocket.blast master @a " + at + " 2 1");
 
