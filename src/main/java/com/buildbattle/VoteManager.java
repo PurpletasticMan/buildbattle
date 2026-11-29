@@ -11,14 +11,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
-/** Voting on one person's build at a time, and the leaderboards. (Votes are kept until the server restarts.) */
+/** Voting on one person's build at a time (1 to 10 stars), and the leaderboards. Votes are kept until the server restarts. */
 public final class VoteManager {
 	private static UUID target;
 	private static final Map<UUID, Map<UUID, Integer>> ALL = new LinkedHashMap<>();
 	private static final Map<UUID, String> NAMES = new HashMap<>();
 
-	private static final String[] LABELS = {"Terrible", "Bad", "OK", "Good", "Amazing"};
-	private static final String[] LABEL_COLORS = {"dark_red", "red", "yellow", "green", "gold"};
 	private static final String[] MEDALS = {"#FFD700", "#C0C0C0", "#CD7F32"};
 
 	private record Row(UUID id, String name, int total, int count) {
@@ -45,30 +43,36 @@ public final class VoteManager {
 		int sent = 0;
 		for (ServerPlayer p : server.getPlayerList().getPlayers()) {
 			if (p.getUUID().equals(id)) continue; // the person being judged does not vote
-			openDialog(server, p, name);
+			openDialog(server, p, name, ArenaManager.plotHex(id));
 			sent++;
 		}
 		return new BuildBattleMod.Result(true, "Voting for " + name + ": " + sent + " players got the vote screen.");
 	}
 
-	private static void openDialog(MinecraftServer server, ServerPlayer voter, String name) {
+	/** "Vote" title, the head of the person being voted on, and ten stars. */
+	private static void openDialog(MinecraftServer server, ServerPlayer voter, String name, String hex) {
+		String head = "{type:\"minecraft:item\",item:{id:\"minecraft:player_head\",count:1,"
+				+ "components:{\"minecraft:profile\":\"" + BuildBattleMod.esc(name) + "\"}},"
+				+ "width:64,height:64,show_decorations:false,show_tooltip:false}";
+		String nameLine = "{type:\"minecraft:plain_message\",contents:{text:\"" + BuildBattleMod.esc(name)
+				+ "\",color:\"" + hex + "\",bold:true}}";
+
 		StringBuilder actions = new StringBuilder("[");
-		for (int i = 0; i < LABELS.length; i++) {
-			if (i > 0) actions.append(",");
-			actions.append("{label:{text:\"").append(LABELS[i]).append(" (").append(i + 1)
-					.append(")\",color:\"").append(LABEL_COLORS[i]).append("\"},")
-					.append("action:{type:\"minecraft:run_command\",command:\"vote cast ").append(i + 1).append("\"}}");
+		for (int i = 1; i <= 10; i++) {
+			if (i > 1) actions.append(",");
+			actions.append("{label:{text:\"\u2605").append(i).append("\",color:\"gold\"},width:38,")
+					.append("tooltip:{text:\"Give ").append(i).append(" out of 10\"},")
+					.append("action:{type:\"minecraft:run_command\",command:\"vote cast ").append(i).append("\"}}");
 		}
 		actions.append("]");
 
 		BuildBattleMod.ok(server, "dialog show " + voter.getUUID()
-				+ " {type:\"minecraft:multi_action\",title:{text:\"Vote for " + BuildBattleMod.esc(name)
-				+ "'s build\",color:\"gold\"},"
-				+ "body:{type:\"minecraft:plain_message\",contents:\"Topic: " + BuildBattleMod.esc(ArenaManager.topic())
-				+ "\"},can_close_with_escape:true,columns:1,after_action:\"close\",actions:" + actions + "}");
+				+ " {type:\"minecraft:multi_action\",title:{text:\"Vote\",bold:true},"
+				+ "can_close_with_escape:true,columns:10,after_action:\"close\","
+				+ "body:[" + head + "," + nameLine + "],actions:" + actions + "}");
 	}
 
-	/** Called by the vote screen's buttons (/vote cast <1-5>). */
+	/** Called by the vote screen's stars (/vote cast <1-10>). */
 	public static BuildBattleMod.Result cast(MinecraftServer server, ServerPlayer voter, int score) {
 		if (target == null) return new BuildBattleMod.Result(false, "There is no vote going on right now.");
 		if (voter.getUUID().equals(target)) {
@@ -77,8 +81,8 @@ public final class VoteManager {
 		ALL.computeIfAbsent(target, k -> new HashMap<>()).put(voter.getUUID(), score);
 
 		BuildBattleMod.ok(server, "title " + voter.getUUID() + " actionbar [{text:\"You voted \",color:\"gray\"},"
-				+ "{text:\"" + LABELS[score - 1] + "\",color:\"" + LABEL_COLORS[score - 1] + "\",bold:true}]");
-		return new BuildBattleMod.Result(true, "You voted " + LABELS[score - 1] + " for " + NAMES.get(target) + ".");
+				+ "{text:\"" + score + "/10\",color:\"gold\",bold:true}]");
+		return new BuildBattleMod.Result(true, "You voted " + score + "/10 for " + NAMES.get(target) + ".");
 	}
 
 	private static List<Row> rows() {
@@ -105,7 +109,7 @@ public final class VoteManager {
 		int rank = 1;
 		for (Row r : rows) {
 			out.add("#" + rank + " " + r.name() + " - " + r.total() + " points (" + r.count()
-					+ " votes, average " + String.format(Locale.ROOT, "%.1f", r.avg()) + ")");
+					+ " votes, average " + String.format(Locale.ROOT, "%.1f", r.avg()) + "/10)");
 			rank++;
 		}
 		return out;
