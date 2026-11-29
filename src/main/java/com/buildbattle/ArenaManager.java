@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** The circular arena, its plots, the pipe in the middle and the topic. Saved to <world>/buildbattle_arena.json */
+/** The circular arena, its plots, and the topic. Saved to <world>/buildbattle_arena.json */
 public final class ArenaManager {
 	public static final List<String> COLORS = List.of(
 			"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
@@ -143,19 +143,11 @@ public final class ArenaManager {
 
 	// ---------------------------------------------------------------- /buildbattlearena setup
 
+	/** Plots meet directly (no divider lines), with a bedrock rim around the edge. */
 	private static String blockAt(int dx, int dz, int r, int n, double sector, List<String> colors) {
 		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
 		if (d > r + 0.5) return null;                       // outside the circle
-		if (d <= 3.5) return "minecraft:smooth_stone";     // the hub around the pipe
-		if (d > r - 0.5) return "minecraft:polished_blackstone"; // the outer rim
-
-		// dividing lines between the plots
-		for (int k = 0; k < n; k++) {
-			double a = k * sector;
-			double along = dx * Math.cos(a) + dz * Math.sin(a);
-			double across = Math.abs(-dx * Math.sin(a) + dz * Math.cos(a));
-			if (along > 0 && across < 0.6) return "minecraft:polished_blackstone";
-		}
+		if (d > r - 1.5) return "minecraft:bedrock";       // the outer rim, two blocks wide
 
 		double angle = Math.atan2(dz, dx);
 		if (angle < 0) angle += 2 * Math.PI;
@@ -168,7 +160,7 @@ public final class ArenaManager {
 		int n = colors.size();
 		if (n < 2 || n > 8) return new BuildBattleMod.Result(false, "Use between 2 and 8 colors.");
 
-		int r = (int) Math.round(14 * Math.sqrt(n));
+		int r = (int) Math.round(16 * Math.sqrt(n));
 		BlockPos p = player.blockPosition();
 		int x0 = p.getX();
 		int z0 = p.getZ();
@@ -180,7 +172,7 @@ public final class ArenaManager {
 
 		BuildBattleMod.ok(server, "kill @e[tag=buildbattle_pipe]");
 
-		// the floor, one row at a time, joining neighbouring blocks of the same kind into one fill
+		// the floor, four blocks thick, one row at a time, joining neighbouring blocks of the same kind
 		for (int dz = -r; dz <= r; dz++) {
 			String current = null;
 			int start = 0;
@@ -188,7 +180,7 @@ public final class ArenaManager {
 				String block = dx <= r ? blockAt(dx, dz, r, n, sector, colors) : null;
 				if (!Objects.equals(block, current)) {
 					if (current != null) {
-						BuildBattleMod.ok(server, in + "fill " + (x0 + start) + " " + y + " " + (z0 + dz) + " "
+						BuildBattleMod.ok(server, in + "fill " + (x0 + start) + " " + (y - 3) + " " + (z0 + dz) + " "
 								+ (x0 + dx - 1) + " " + y + " " + (z0 + dz) + " " + current);
 					}
 					current = block;
@@ -219,7 +211,7 @@ public final class ArenaManager {
 		save();
 
 		return new BuildBattleMod.Result(true, "Arena built: " + n + " plots, " + (2 * r + 1)
-				+ " blocks across. Next: /buildbattlearena assign, and /setzone arena.");
+				+ " blocks across. Next: /buildbattlearena assign");
 	}
 
 	// ---------------------------------------------------------------- /buildbattlearena assign
@@ -266,7 +258,7 @@ public final class ArenaManager {
 
 		String message = "Assigned " + Math.min(players.size(), n) + " players to plots.";
 		if (players.size() > n) {
-			message += " " + (players.size() - n) + " players have no plot (there are only " + n + " colors).";
+			message += " " + (players.size() - n) + " players have no plot (there are only " + n + " plots).";
 		}
 		return new BuildBattleMod.Result(true, message);
 	}
@@ -289,7 +281,7 @@ public final class ArenaManager {
 				+ "scale:[" + s + "," + s + "," + s + "]}";
 	}
 
-	/** The topic appears above the pipe, flies up into the sky and disappears. */
+	/** Older entry point (the pipe block now does this itself). */
 	public static void showTopic(MinecraftServer server) {
 		ensureLoaded(server);
 		if (!exists) return;
