@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
@@ -44,8 +45,9 @@ public class BuildBattleMod implements ModInitializer {
 		CommandRegistrationCallback.EVENT.register((d, buildContext, environment) -> register(d));
 		ServerTickEvents.END_SERVER_TICK.register(BuildBattleMod::tick);
 
-		// the pipe block gets the click first, then the zone rules
+		// the pipe gets the click first (placed pipe, or the pipe item in your hand), then the zone rules
 		UseBlockCallback.EVENT.register(PipeBlocks::useBlock);
+		UseItemCallback.EVENT.register(PipeBlocks::useItem);
 		UseBlockCallback.EVENT.register(ZoneManager::useBlock);
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
 				ZoneManager.allowBreak(level, player, pos));
