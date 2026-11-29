@@ -11,30 +11,19 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
-import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.UUID;
 
 public class BuildBattleMod implements ModInitializer {
 	public static final String MOD_ID = "buildbattle";
@@ -48,15 +37,14 @@ public class BuildBattleMod implements ModInitializer {
 	private static CommandDispatcher<CommandSourceStack> dispatcher;
 	public static long ticks;
 	private static final List<Task> TASKS = new ArrayList<>();
-	private static final Map<UUID, Long> LAST_CLICK = new HashMap<>();
 
 	@Override
 	public void onInitialize() {
+		PipeBlocks.register();
 		CommandRegistrationCallback.EVENT.register((d, buildContext, environment) -> register(d));
 		ServerTickEvents.END_SERVER_TICK.register(BuildBattleMod::tick);
-		UseEntityCallback.EVENT.register((player, level, hand, entity, hitResult) ->
-				useEntity(player, level, hand, entity));
-		PipeBlocks.register();
+
+		// the pipe block gets the click first, then the zone rules
 		UseBlockCallback.EVENT.register(PipeBlocks::useBlock);
 		UseBlockCallback.EVENT.register(ZoneManager::useBlock);
 		PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, blockEntity) ->
@@ -117,38 +105,12 @@ public class BuildBattleMod implements ModInitializer {
 		ZoneManager.tick(server);
 	}
 
-	// ---------------------------------------------------------------- the pipe (right-click)
-
-	private static InteractionResult useEntity(Player player, Level level, InteractionHand hand, Entity entity) {
-		if (!(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
-		if (!BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString().equals("minecraft:interaction")) {
-			return InteractionResult.PASS;
-		}
-		MinecraftServer server = serverOf(sp);
-		if (!ArenaManager.isPipe(server, level.dimension().toString(), entity.blockPosition())) {
-			return InteractionResult.PASS;
-		}
-		if (hand != InteractionHand.MAIN_HAND) return InteractionResult.SUCCESS;
-
-		// the game sends two packets for one click
-		long last = LAST_CLICK.getOrDefault(sp.getUUID(), -100L);
-		if (ticks - last < 4) return InteractionResult.SUCCESS;
-		LAST_CLICK.put(sp.getUUID(), ticks);
-
-		if (sp.isShiftKeyDown() && isOp(sp)) {
-			ArenaManager.openTopicDialog(server, sp);
-		} else {
-			ArenaManager.showTopic(server);
-		}
-		return InteractionResult.SUCCESS;
-	}
-
 	// ---------------------------------------------------------------- commands
 
 	private static void register(CommandDispatcher<CommandSourceStack> d) {
 		dispatcher = d;
 
-		// /buildbattlearena setup <color1> <color2> [... <color8>]
+		// /buildbattlearena setup <color1> <color2> [... <color8>]   (a color can be used more than once)
 		// /buildbattlearena assign
 		// /buildbattlearena topic <text>
 		d.register(Commands.literal("buildbattlearena")
@@ -170,10 +132,10 @@ public class BuildBattleMod implements ModInitializer {
 						.then(Commands.argument("id", IntegerArgumentType.integer(1))
 								.executes(BuildBattleMod::zoneRemove))));
 
-		// /vote <player> (ops), /vote leaderboard, /vote final_leaderboard, /vote cast <1-5> (used by the vote screen)
+		// /vote <player> (ops), /vote leaderboard, /vote final_leaderboard, /vote cast <1-10> (used by the vote screen)
 		d.register(Commands.literal("vote")
 				.then(Commands.literal("cast")
-						.then(Commands.argument("score", IntegerArgumentType.integer(1, 5))
+						.then(Commands.argument("score", IntegerArgumentType.integer(1, 10))
 								.executes(BuildBattleMod::cast)))
 				.then(Commands.literal("leaderboard")
 						.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
@@ -222,10 +184,6 @@ public class BuildBattleMod implements ModInitializer {
 						+ String.join(", ", ArenaManager.COLORS)));
 				return 0;
 			}
-		}
-		if (new HashSet<>(colors).size() != colors.size()) {
-			source.sendFailure(Component.literal("Use each color only once."));
-			return 0;
 		}
 		return reply(source, ArenaManager.setup(source.getServer(), player, colors));
 	}
