@@ -25,6 +25,11 @@ public final class ArenaManager {
 			"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
 			"light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black");
 
+	/** Colors the topic text can have. */
+	public static final List<String> TEXT_COLORS = List.of(
+			"red", "dark_red", "gold", "yellow", "green", "dark_green", "aqua", "dark_aqua",
+			"blue", "dark_blue", "light_purple", "dark_purple", "white", "gray", "dark_gray", "black");
+
 	/** How many blocks the arena rises above the ground. */
 	private static final int HEIGHT = 70;
 
@@ -44,6 +49,7 @@ public final class ArenaManager {
 	private static int cz;
 	private static int radius;
 	private static String topic = "";
+	private static String topicColor = "red";
 	private static final List<String> PLOT_COLORS = new ArrayList<>();
 	private static final Map<UUID, Integer> ASSIGN = new HashMap<>();
 	private static long topicCounter;
@@ -62,6 +68,7 @@ public final class ArenaManager {
 		PLOT_COLORS.clear();
 		ASSIGN.clear();
 		topic = "";
+		topicColor = "red";
 		file = server.getWorldPath(LevelResource.ROOT).resolve("buildbattle_arena.json");
 		if (!Files.exists(file)) return;
 		try {
@@ -74,6 +81,7 @@ public final class ArenaManager {
 			cz = o.get("cz").getAsInt();
 			radius = o.get("radius").getAsInt();
 			topic = o.get("topic").getAsString();
+			if (o.has("topicColor")) topicColor = o.get("topicColor").getAsString();
 			for (JsonElement e : o.getAsJsonArray("colors")) PLOT_COLORS.add(e.getAsString());
 			for (Map.Entry<String, JsonElement> e : o.getAsJsonObject("assign").entrySet()) {
 				ASSIGN.put(UUID.fromString(e.getKey()), e.getValue().getAsInt());
@@ -94,6 +102,7 @@ public final class ArenaManager {
 		o.addProperty("cz", cz);
 		o.addProperty("radius", radius);
 		o.addProperty("topic", topic);
+		o.addProperty("topicColor", topicColor);
 		JsonArray colors = new JsonArray();
 		for (String c : PLOT_COLORS) colors.add(c);
 		o.add("colors", colors);
@@ -133,6 +142,10 @@ public final class ArenaManager {
 		return topic;
 	}
 
+	public static String topicColor() {
+		return topicColor;
+	}
+
 	public static String plotHex(UUID id) {
 		Integer index = ASSIGN.get(id);
 		if (index == null || index >= PLOT_COLORS.size()) return "#FFFFFF";
@@ -141,7 +154,7 @@ public final class ArenaManager {
 
 	public static boolean isPipe(MinecraftServer server, String key, BlockPos pos) {
 		ensureLoaded(server);
-		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + 1 && pos.getZ() == cz;
+		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + 3 && pos.getZ() == cz;
 	}
 
 	// ---------------------------------------------------------------- /buildbattlearena setup
@@ -174,12 +187,55 @@ public final class ArenaManager {
 		}
 	}
 
+	/** One block of the round pad in the middle: bedrock edge, bedrock center, plot colors in between. */
+	private static String padBlock(int dx, int dz, int n, double sector, List<String> colors) {
+		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
+		if (d > 4.5) return null;
+		if (d > 3.8 || (dx == 0 && dz == 0)) return "minecraft:bedrock";
+
+		double angle = Math.atan2(dz, dx);
+		if (angle < 0) angle += 2 * Math.PI;
+		int index = Math.min(n - 1, (int) (angle / sector));
+		return "minecraft:" + colors.get(index) + "_concrete";
+	}
+
+	/** A bedrock pillar up from the ground, a small colored pad two blocks above the plots, and the pipe on top. */
+	private static void buildCenter(MinecraftServer server, String in, int x0, int z0, int ground, int top,
+									int n, double sector, List<String> colors) {
+		int padY = top + 2;
+
+		BuildBattleMod.ok(server, in + "fill " + x0 + " " + ground + " " + z0 + " " + x0 + " " + padY + " " + z0
+				+ " minecraft:bedrock");
+
+		for (int dz = -4; dz <= 4; dz++) {
+			String current = null;
+			int start = 0;
+			for (int dx = -5; dx <= 5; dx++) {
+				String block = padBlock(dx, dz, n, sector, colors);
+				if (!Objects.equals(block, current)) {
+					if (current != null) {
+						BuildBattleMod.ok(server, in + "fill " + (x0 + start) + " " + padY + " " + (z0 + dz) + " "
+								+ (x0 + dx - 1) + " " + padY + " " + (z0 + dz) + " " + current);
+					}
+					current = block;
+					start = dx;
+				}
+			}
+		}
+
+		// clear the space above (left over from an older arena) and put the pipe on the pad
+		BuildBattleMod.ok(server, in + "fill " + x0 + " " + (padY + 1) + " " + z0 + " "
+				+ x0 + " " + (padY + 7) + " " + z0 + " minecraft:air");
+		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (padY + 1) + " " + z0
+				+ " buildbattle:build_battle_pipe");
+	}
+
 	public static BuildBattleMod.Result setup(MinecraftServer server, ServerPlayer player, List<String> colors) {
 		ensureLoaded(server);
 		int n = colors.size();
 		if (n < 2 || n > 8) return new BuildBattleMod.Result(false, "Use between 2 and 8 colors.");
 
-		int r = (int) Math.round(24 * Math.sqrt(n));
+		int r = (int) Math.round(29 * Math.sqrt(n)); // 3 plots: about 50 blocks from the center, like your template
 		BlockPos p = player.blockPosition();
 		int x0 = p.getX();
 		int z0 = p.getZ();
@@ -208,14 +264,11 @@ public final class ArenaManager {
 			}
 		}
 
-		// the pipe in the middle: the Build Battle Pipe block (first clear anything left from an older arena)
-		BuildBattleMod.ok(server, in + "fill " + x0 + " " + (top + 1) + " " + z0 + " "
-				+ x0 + " " + (top + 7) + " " + z0 + " minecraft:air");
-		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (top + 1) + " " + z0 + " buildbattle:build_battle_pipe");
+		buildCenter(server, in, x0, z0, ground, top, n, sector, colors);
 
-		// up to the top of the tower, next to the pipe
+		// up to the top of the tower, next to the middle
 		BuildBattleMod.ok(server, in + "tp " + player.getUUID() + " "
-				+ BuildBattleMod.num(x0 + 4.5) + " " + (top + 1) + " " + BuildBattleMod.num(z0 + 0.5));
+				+ BuildBattleMod.num(x0 + 7.5) + " " + (top + 1) + " " + BuildBattleMod.num(z0 + 0.5));
 
 		exists = true;
 		dimKey = key;
@@ -293,6 +346,16 @@ public final class ArenaManager {
 		return new BuildBattleMod.Result(true, "Topic set to: " + topic);
 	}
 
+	public static BuildBattleMod.Result setTopicColor(MinecraftServer server, String color) {
+		ensureLoaded(server);
+		if (!TEXT_COLORS.contains(color)) {
+			return new BuildBattleMod.Result(false, "Unknown color. Options: " + String.join(", ", TEXT_COLORS));
+		}
+		topicColor = color;
+		save();
+		return new BuildBattleMod.Result(true, "Topic text color is now " + color.replace('_', ' ') + ".");
+	}
+
 	private static String transformation(double rise, double scale) {
 		String s = String.format(java.util.Locale.ROOT, "%.3f", scale) + "f";
 		return "transformation:{left_translation:[0f," + String.format(java.util.Locale.ROOT, "%.3f", rise)
@@ -313,22 +376,44 @@ public final class ArenaManager {
 		BuildBattleMod.ok(server, in + "summon minecraft:text_display " + at + " {Tags:[\"buildbattle_topic\",\""
 				+ tag + "\"],billboard:\"center\",interpolation_duration:80," + transformation(0, 3)
 				+ ",text:[{text:\"BUILD TOPIC\\n\",color:\"gray\"},{text:\"" + BuildBattleMod.esc(text)
-				+ "\",color:\"gold\",bold:true}]}");
+				+ "\",color:\"" + topicColor + "\",bold:true}]}");
 		BuildBattleMod.schedule(2, "data merge entity @e[tag=" + tag + ",limit=1] {start_interpolation:0,"
 				+ "interpolation_duration:80," + transformation(14, 3) + "}");
 		BuildBattleMod.schedule(110, "kill @e[tag=" + tag + "]");
 	}
 
-	/** Shift + right-click on the pipe (ops): a screen with a text box for the topic. */
+	private static String pretty(String color) {
+		StringBuilder sb = new StringBuilder();
+		for (String word : color.split("_")) {
+			if (sb.length() > 0) sb.append(' ');
+			sb.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+		}
+		return sb.toString();
+	}
+
+	/** Shift + right-click on the pipe (ops): a screen with a text box for the topic and a color picker. */
 	public static void openTopicDialog(MinecraftServer server, ServerPlayer player) {
 		ensureLoaded(server);
+
+		StringBuilder options = new StringBuilder("[");
+		for (int i = 0; i < TEXT_COLORS.size(); i++) {
+			String c = TEXT_COLORS.get(i);
+			if (i > 0) options.append(",");
+			options.append("{id:\"").append(c).append("\",display:{text:\"").append(pretty(c))
+					.append("\",color:\"").append(c).append("\"}");
+			if (c.equals(topicColor)) options.append(",initial:true");
+			options.append("}");
+		}
+		options.append("]");
+
 		BuildBattleMod.ok(server, "dialog show " + player.getUUID()
 				+ " {type:\"minecraft:confirmation\",title:{text:\"Set the build topic\",color:\"gold\"},"
 				+ "can_close_with_escape:true,"
 				+ "inputs:[{type:\"minecraft:text\",key:\"topic\",label:\"Topic\",width:300,max_length:80,initial:\""
-				+ BuildBattleMod.esc(topic) + "\"}],"
+				+ BuildBattleMod.esc(topic) + "\"},"
+				+ "{type:\"minecraft:single_option\",key:\"color\",label:\"Text color\",width:200,options:" + options + "}],"
 				+ "yes:{label:{text:\"Set topic\",color:\"green\"},action:{type:\"minecraft:dynamic/run_command\","
-				+ "template:\"buildbattlearena topic $(topic)\"}},"
+				+ "template:\"buildbattlearena settopic $(color) $(topic)\"}},"
 				+ "no:{label:{text:\"Cancel\",color:\"red\"}}}");
 	}
 }
