@@ -94,13 +94,14 @@ public final class PipeBlocks {
 				+ "scale:[" + s + "," + s + "," + s + "]}";
 	}
 
-	/** A big red title for everyone, fireworks, and the topic flying up into the sky. */
+	/** A big title for everyone, fireworks, and the topic flying up into the sky, in the topic color. */
 	private static void reveal(MinecraftServer server, String dimId, double x, double y, double z) {
 		if (BuildBattleMod.ticks - lastReveal < 40) return; // wait for the last one to finish
 		lastReveal = BuildBattleMod.ticks;
 
 		ArenaManager.exists(server); // makes sure the saved topic is loaded
 		String topic = ArenaManager.topic();
+		String color = ArenaManager.topicColor();
 		String text = topic.isEmpty() ? "NO TOPIC YET" : topic.toUpperCase(Locale.ROOT);
 		String tag = "bbtopic" + (++topicCounter);
 		String in = "execute in " + dimId + " run ";
@@ -108,10 +109,11 @@ public final class PipeBlocks {
 		String at = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y) + " " + BuildBattleMod.num(z);
 		String high = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y + 6) + " " + BuildBattleMod.num(z);
 
-		// big red title on every player's screen
+		// big title on every player's screen
 		BuildBattleMod.ok(server, "title @a times 10 70 20");
 		BuildBattleMod.ok(server, "title @a subtitle {text:\"BUILD BATTLE TOPIC\",color:\"gray\"}");
-		BuildBattleMod.ok(server, "title @a title {text:\"" + BuildBattleMod.esc(text) + "\",color:\"red\",bold:true}");
+		BuildBattleMod.ok(server, "title @a title {text:\"" + BuildBattleMod.esc(text) + "\",color:\"" + color
+				+ "\",bold:true}");
 
 		// fireworks and the flying text
 		BuildBattleMod.ok(server, in + "particle minecraft:firework " + at + " 0.3 0.6 0.3 0.12 50 force");
@@ -120,7 +122,7 @@ public final class PipeBlocks {
 		BuildBattleMod.ok(server, in + "summon minecraft:text_display " + at
 				+ " {Tags:[\"buildbattle_topic\",\"" + tag + "\"],billboard:\"center\",interpolation_duration:80,"
 				+ transformation(0, 3)
-				+ ",text:{text:\"" + BuildBattleMod.esc(text) + "\",color:\"red\",bold:true}}");
+				+ ",text:{text:\"" + BuildBattleMod.esc(text) + "\",color:\"" + color + "\",bold:true}}");
 
 		BuildBattleMod.schedule(2, "data merge entity @e[tag=" + tag + ",limit=1] {start_interpolation:0,"
 				+ "interpolation_duration:80," + transformation(12, 3) + "}");
