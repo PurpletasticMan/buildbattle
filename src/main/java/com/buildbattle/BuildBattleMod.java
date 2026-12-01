@@ -115,13 +115,24 @@ public class BuildBattleMod implements ModInitializer {
 		// /buildbattlearena setup <color1> <color2> [... <color8>]   (a color can be used more than once)
 		// /buildbattlearena assign
 		// /buildbattlearena topic <text>
+		// /buildbattlearena topiccolor <color>
+		// /buildbattlearena settopic <color> <text>
 		d.register(Commands.literal("buildbattlearena")
 				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
 				.then(Commands.literal("setup").then(colorChain(1)))
 				.then(Commands.literal("assign").executes(BuildBattleMod::assign))
 				.then(Commands.literal("topic")
 						.then(Commands.argument("text", StringArgumentType.greedyString())
-								.executes(BuildBattleMod::topic))));
+								.executes(BuildBattleMod::topic)))
+				.then(Commands.literal("topiccolor")
+						.then(Commands.argument("color", StringArgumentType.word())
+								.suggests((c, b) -> SharedSuggestionProvider.suggest(ArenaManager.TEXT_COLORS.stream(), b))
+								.executes(BuildBattleMod::topicColor)))
+				.then(Commands.literal("settopic")
+						.then(Commands.argument("color", StringArgumentType.word())
+								.suggests((c, b) -> SharedSuggestionProvider.suggest(ArenaManager.TEXT_COLORS.stream(), b))
+								.then(Commands.argument("text", StringArgumentType.greedyString())
+										.executes(BuildBattleMod::setTopicWithColor)))));
 
 		// /setzone, /setzone confirm | arena | list | remove <id>
 		d.register(Commands.literal("setzone")
@@ -168,6 +179,11 @@ public class BuildBattleMod implements ModInitializer {
 		return 0;
 	}
 
+	/** The topic screen escapes quotes, so take the backslashes back out. */
+	private static String unescape(String text) {
+		return text.replace("\\\"", "\"").replace("\\'", "'").replace("\\\\", "\\");
+	}
+
 	private static int setup(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer player = source.getPlayerOrException();
@@ -195,10 +211,22 @@ public class BuildBattleMod implements ModInitializer {
 	}
 
 	private static int topic(CommandContext<CommandSourceStack> ctx) {
-		// the topic screen escapes quotes, so take the backslashes back out
-		String text = StringArgumentType.getString(ctx, "text")
-				.replace("\\\"", "\"").replace("\\'", "'").replace("\\\\", "\\");
+		String text = unescape(StringArgumentType.getString(ctx, "text"));
 		return reply(ctx.getSource(), ArenaManager.setTopic(ctx.getSource().getServer(), text));
+	}
+
+	private static int topicColor(CommandContext<CommandSourceStack> ctx) {
+		String color = StringArgumentType.getString(ctx, "color");
+		return reply(ctx.getSource(), ArenaManager.setTopicColor(ctx.getSource().getServer(), color));
+	}
+
+	private static int setTopicWithColor(CommandContext<CommandSourceStack> ctx) {
+		CommandSourceStack source = ctx.getSource();
+		String color = StringArgumentType.getString(ctx, "color");
+		String text = unescape(StringArgumentType.getString(ctx, "text"));
+		Result colorResult = ArenaManager.setTopicColor(source.getServer(), color);
+		if (!colorResult.ok()) return reply(source, colorResult);
+		return reply(source, ArenaManager.setTopic(source.getServer(), text));
 	}
 
 	private static int giveWand(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
