@@ -94,7 +94,7 @@ public final class PipeBlocks {
 				+ "scale:[" + s + "," + s + "," + s + "]}";
 	}
 
-	/** A big title for everyone, fireworks, and the topic flying up into the sky, in the topic color. */
+	/** A big title for everyone, fireworks, and a huge topic flying up into the sky, in the topic color. */
 	private static void reveal(MinecraftServer server, String dimId, double x, double y, double z) {
 		if (BuildBattleMod.ticks - lastReveal < 40) return; // wait for the last one to finish
 		lastReveal = BuildBattleMod.ticks;
@@ -107,7 +107,7 @@ public final class PipeBlocks {
 		String in = "execute in " + dimId + " run ";
 
 		String at = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y) + " " + BuildBattleMod.num(z);
-		String high = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y + 6) + " " + BuildBattleMod.num(z);
+		String high = BuildBattleMod.num(x) + " " + BuildBattleMod.num(y + 12) + " " + BuildBattleMod.num(z);
 
 		// big title on every player's screen
 		BuildBattleMod.ok(server, "title @a times 10 70 20");
@@ -115,18 +115,18 @@ public final class PipeBlocks {
 		BuildBattleMod.ok(server, "title @a title {text:\"" + BuildBattleMod.esc(text) + "\",color:\"" + color
 				+ "\",bold:true}");
 
-		// fireworks and the flying text
+		// fireworks and the huge flying text (big enough to read from the ground, far below the pipe)
 		BuildBattleMod.ok(server, in + "particle minecraft:firework " + at + " 0.3 0.6 0.3 0.12 50 force");
-		BuildBattleMod.ok(server, in + "playsound minecraft:entity.firework_rocket.blast master @a " + at + " 2 1");
+		BuildBattleMod.ok(server, in + "playsound minecraft:entity.firework_rocket.blast master @a " + at + " 4 1");
 
 		BuildBattleMod.ok(server, in + "summon minecraft:text_display " + at
 				+ " {Tags:[\"buildbattle_topic\",\"" + tag + "\"],billboard:\"center\",interpolation_duration:80,"
-				+ transformation(0, 3)
+				+ "view_range:4.0f," + transformation(0, 8)
 				+ ",text:{text:\"" + BuildBattleMod.esc(text) + "\",color:\"" + color + "\",bold:true}}");
 
 		BuildBattleMod.schedule(2, "data merge entity @e[tag=" + tag + ",limit=1] {start_interpolation:0,"
-				+ "interpolation_duration:80," + transformation(12, 3) + "}");
-		BuildBattleMod.schedule(40, in + "particle minecraft:firework " + high + " 1 1 1 0.1 40 force");
+				+ "interpolation_duration:80," + transformation(25, 8) + "}");
+		BuildBattleMod.schedule(40, in + "particle minecraft:firework " + high + " 2 2 2 0.1 60 force");
 		BuildBattleMod.schedule(110, "kill @e[tag=" + tag + "]");
 	}
 }
