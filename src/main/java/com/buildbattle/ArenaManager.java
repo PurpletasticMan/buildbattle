@@ -19,7 +19,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-/** The tower arena, its plots, and the topic. Saved to <world>/buildbattle_arena.json */
+/**
+ * The arena, built like the Build Battle Template: a bedrock ring on the ground, tall colored walls along the
+ * plot boundaries, and a round pad with the pipe at the top of the middle. Saved to <world>/buildbattle_arena.json
+ */
 public final class ArenaManager {
 	public static final List<String> COLORS = List.of(
 			"white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
@@ -30,7 +33,7 @@ public final class ArenaManager {
 			"red", "dark_red", "gold", "yellow", "green", "dark_green", "aqua", "dark_aqua",
 			"blue", "dark_blue", "light_purple", "dark_purple", "white", "gray", "dark_gray", "black");
 
-	/** How many blocks the arena rises above the ground. */
+	/** How tall the walls are (blocks above the ground). */
 	private static final int HEIGHT = 70;
 
 	private static final Map<String, String> HEX = Map.ofEntries(
@@ -45,7 +48,7 @@ public final class ArenaManager {
 	private static String dimKey = "";
 	private static String dimId = "minecraft:overworld";
 	private static int cx;
-	private static int floorY; // the top of the tower (where the plots are)
+	private static int floorY; // the ground level of the arena (players stand on top of this)
 	private static int cz;
 	private static int radius;
 	private static String topic = "";
@@ -125,7 +128,7 @@ public final class ArenaManager {
 		return exists;
 	}
 
-	/** {centerX, topY, centerZ, radius} */
+	/** {centerX, groundY, centerZ, radius} */
 	public static int[] bounds() {
 		return new int[] {cx, floorY, cz, radius};
 	}
@@ -154,40 +157,53 @@ public final class ArenaManager {
 
 	public static boolean isPipe(MinecraftServer server, String key, BlockPos pos) {
 		ensureLoaded(server);
-		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + 3 && pos.getZ() == cz;
+		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + HEIGHT + 3 && pos.getZ() == cz;
 	}
 
 	// ---------------------------------------------------------------- /buildbattlearena setup
 
-	/** "R:<color>" for the outer rim (bedrock on top, colored wall below) and "I:<color>" for the plots. */
+	/**
+	 * What belongs at one spot of the floor plan, as seen from above:
+	 * "B" = the bedrock ring on the ground, "W:color" = a tall wall along a plot boundary,
+	 * "F:color" = the colored ground of a plot, null = outside the arena.
+	 */
 	private static String cellAt(int dx, int dz, int r, int n, double sector, List<String> colors) {
 		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
-		if (d > r + 0.5) return null; // outside the circle
+		if (d > r + 1.5) return null;            // outside the ring
+		if (d > r - 0.5) return "B";            // the ring: two blocks wide, just outside the walls
+
+		// the walls: one block thick, from the middle out to the ring, one for each plot
+		if (d >= 1.5) {
+			for (int k = 0; k < n; k++) {
+				double a = k * sector;
+				double along = dx * Math.cos(a) + dz * Math.sin(a);
+				double across = Math.abs(-dx * Math.sin(a) + dz * Math.cos(a));
+				if (along > 0 && across < 0.6) return "W:" + colors.get(k);
+			}
+		}
 
 		double angle = Math.atan2(dz, dx);
 		if (angle < 0) angle += 2 * Math.PI;
 		int index = Math.min(n - 1, (int) (angle / sector));
-		return (d > r - 1.5 ? "R:" : "I:") + colors.get(index);
+		return "F:" + colors.get(index);
 	}
 
-	/** Builds one straight stretch of the arena (all the same kind of cell) along the x direction. */
+	/** Builds one straight stretch (along x) of the floor plan. */
 	private static void buildRun(MinecraftServer server, String in, int xa, int xb, int z, int ground, int top, String cell) {
-		boolean rim = cell.startsWith("R:");
-		String concrete = "minecraft:" + cell.substring(2) + "_concrete";
-		if (rim) {
-			// bedrock on top, and a wall of the plot's color all the way down to the ground
-			BuildBattleMod.ok(server, in + "fill " + xa + " " + (top - 3) + " " + z + " " + xb + " " + top + " " + z
-					+ " minecraft:bedrock");
-			BuildBattleMod.ok(server, in + "fill " + xa + " " + ground + " " + z + " " + xb + " " + (top - 4) + " " + z
-					+ " " + concrete);
+		String block;
+		int topY = ground;
+		if (cell.equals("B")) {
+			block = "minecraft:bedrock";
+		} else if (cell.startsWith("W:")) {
+			block = "minecraft:" + cell.substring(2) + "_concrete";
+			topY = top; // the wall goes all the way up
 		} else {
-			// the plot floor: four blocks thick
-			BuildBattleMod.ok(server, in + "fill " + xa + " " + (top - 3) + " " + z + " " + xb + " " + top + " " + z
-					+ " " + concrete);
+			block = "minecraft:" + cell.substring(2) + "_concrete";
 		}
+		BuildBattleMod.ok(server, in + "fill " + xa + " " + ground + " " + z + " " + xb + " " + topY + " " + z + " " + block);
 	}
 
-	/** One block of the round pad in the middle: bedrock edge, bedrock center, plot colors in between. */
+	/** One block of the round pad: bedrock edge, bedrock center, plot colors in between. */
 	private static String padBlock(int dx, int dz, int n, double sector, List<String> colors) {
 		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
 		if (d > 4.5) return null;
@@ -199,7 +215,7 @@ public final class ArenaManager {
 		return "minecraft:" + colors.get(index) + "_concrete";
 	}
 
-	/** A bedrock pillar up from the ground, a small colored pad two blocks above the plots, and the pipe on top. */
+	/** A bedrock pillar up from the ground, a small colored pad two blocks above the walls, and the pipe on top. */
 	private static void buildCenter(MinecraftServer server, String in, int x0, int z0, int ground, int top,
 									int n, double sector, List<String> colors) {
 		int padY = top + 2;
@@ -223,7 +239,6 @@ public final class ArenaManager {
 			}
 		}
 
-		// clear the space above (left over from an older arena) and put the pipe on the pad
 		BuildBattleMod.ok(server, in + "fill " + x0 + " " + (padY + 1) + " " + z0 + " "
 				+ x0 + " " + (padY + 7) + " " + z0 + " minecraft:air");
 		BuildBattleMod.ok(server, in + "setblock " + x0 + " " + (padY + 1) + " " + z0
@@ -235,12 +250,12 @@ public final class ArenaManager {
 		int n = colors.size();
 		if (n < 2 || n > 8) return new BuildBattleMod.Result(false, "Use between 2 and 8 colors.");
 
-		int r = (int) Math.round(29 * Math.sqrt(n)); // 3 plots: about 50 blocks from the center, like your template
+		int r = (int) Math.round(29 * Math.sqrt(n)); // 3 plots: 50 blocks from the middle, like the template
 		BlockPos p = player.blockPosition();
 		int x0 = p.getX();
 		int z0 = p.getZ();
 		int ground = p.getY() - 1;                 // the ground you are standing on
-		int top = Math.min(300, ground + HEIGHT);  // the top of the tower
+		int top = Math.min(300, ground + HEIGHT);  // the top of the walls
 		String key = player.level().dimension().toString();
 		String id = BuildBattleMod.dimId(key);
 		String in = "execute in " + id + " run ";
@@ -248,12 +263,13 @@ public final class ArenaManager {
 
 		BuildBattleMod.ok(server, "kill @e[tag=buildbattle_pipe]");
 
-		// the tower, one row at a time, joining neighbouring cells of the same kind into one fill
-		for (int dz = -r; dz <= r; dz++) {
+		// the floor plan, one row at a time, joining neighbouring spots of the same kind into one fill
+		int reach = r + 2;
+		for (int dz = -reach; dz <= reach; dz++) {
 			String current = null;
 			int start = 0;
-			for (int dx = -r; dx <= r + 1; dx++) {
-				String cell = dx <= r ? cellAt(dx, dz, r, n, sector, colors) : null;
+			for (int dx = -reach; dx <= reach + 1; dx++) {
+				String cell = dx <= reach ? cellAt(dx, dz, r, n, sector, colors) : null;
 				if (!Objects.equals(cell, current)) {
 					if (current != null) {
 						buildRun(server, in, x0 + start, x0 + dx - 1, z0 + dz, ground, top, current);
@@ -266,15 +282,17 @@ public final class ArenaManager {
 
 		buildCenter(server, in, x0, z0, ground, top, n, sector, colors);
 
-		// up to the top of the tower, next to the middle
+		// onto the ground of the first plot
+		double a = 0.5 * sector;
 		BuildBattleMod.ok(server, in + "tp " + player.getUUID() + " "
-				+ BuildBattleMod.num(x0 + 7.5) + " " + (top + 1) + " " + BuildBattleMod.num(z0 + 0.5));
+				+ BuildBattleMod.num(x0 + 0.5 + 10 * Math.cos(a)) + " " + (ground + 1) + " "
+				+ BuildBattleMod.num(z0 + 0.5 + 10 * Math.sin(a)));
 
 		exists = true;
 		dimKey = key;
 		dimId = id;
 		cx = x0;
-		floorY = top;
+		floorY = ground;
 		cz = z0;
 		radius = r;
 		PLOT_COLORS.clear();
@@ -283,7 +301,7 @@ public final class ArenaManager {
 		save();
 
 		return new BuildBattleMod.Result(true, "Arena built: " + n + " plots, " + (2 * r + 1)
-				+ " blocks across and " + (top - ground) + " high. Next: /buildbattlearena assign");
+				+ " blocks across, walls " + (top - ground) + " high. Next: /buildbattlearena assign");
 	}
 
 	// ---------------------------------------------------------------- /buildbattlearena assign
@@ -370,7 +388,7 @@ public final class ArenaManager {
 		String text = topic.isEmpty() ? "No topic yet!" : topic;
 		String tag = "bbtopic" + (++topicCounter);
 		String in = "execute in " + dimId + " run ";
-		String at = BuildBattleMod.num(cx + 0.5) + " " + BuildBattleMod.num(floorY + 7.5) + " "
+		String at = BuildBattleMod.num(cx + 0.5) + " " + BuildBattleMod.num(floorY + HEIGHT + 4.5) + " "
 				+ BuildBattleMod.num(cz + 0.5);
 
 		BuildBattleMod.ok(server, in + "summon minecraft:text_display " + at + " {Tags:[\"buildbattle_topic\",\""
