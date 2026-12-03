@@ -21,7 +21,8 @@ import java.util.UUID;
 
 /**
  * The arena, built like the Build Battle Template: a bedrock ring on the ground, tall colored walls along the
- * plot boundaries, and a round pad with the pipe at the top of the middle. Saved to <world>/buildbattle_arena.json
+ * plot boundaries, grass inside, and a round pad with the pipe at the top of the middle.
+ * Saved to <world>/buildbattle_arena.json
  */
 public final class ArenaManager {
 	public static final List<String> COLORS = List.of(
@@ -33,8 +34,14 @@ public final class ArenaManager {
 			"red", "dark_red", "gold", "yellow", "green", "dark_green", "aqua", "dark_aqua",
 			"blue", "dark_blue", "light_purple", "dark_purple", "white", "gray", "dark_gray", "black");
 
+	/** The arena sizes you can pick in /buildbattlearena setup. */
+	public static final List<String> SIZES = List.of("small", "medium", "large", "extra_large", "gigantic");
+
 	/** How tall the walls are (blocks above the ground). */
 	private static final int HEIGHT = 70;
+
+	/** How many rows of the floor plan are built per server tick. */
+	private static final int ROWS_PER_TICK = 20;
 
 	private static final Map<String, String> HEX = Map.ofEntries(
 			Map.entry("white", "#FFFFFF"), Map.entry("orange", "#F9801D"), Map.entry("magenta", "#C74EBD"),
@@ -60,6 +67,47 @@ public final class ArenaManager {
 	private static MinecraftServer loadedFor;
 	private static Path file;
 
+	/** An arena that is being built (big arenas are built a few rows per tick, after their ground has loaded). */
+	private static final class Job {
+		final UUID owner;
+		final String dimKey;
+		final String dimId;
+		final int x0;
+		final int z0;
+		final int ground;
+		final int top;
+		final int r;
+		final int reach;
+		final int n;
+		final double sector;
+		final List<String> colors;
+		final List<int[]> tiles;
+		final long startedAt;
+		int phase = 0; // 0 = waiting for the ground to load, 1 = building
+		int nextRow;
+
+		Job(UUID owner, String dimKey, String dimId, int x0, int z0, int ground, int top, int r, int n,
+			List<String> colors, List<int[]> tiles) {
+			this.owner = owner;
+			this.dimKey = dimKey;
+			this.dimId = dimId;
+			this.x0 = x0;
+			this.z0 = z0;
+			this.ground = ground;
+			this.top = top;
+			this.r = r;
+			this.reach = r + 2;
+			this.n = n;
+			this.sector = 2 * Math.PI / n;
+			this.colors = new ArrayList<>(colors);
+			this.tiles = tiles;
+			this.startedAt = BuildBattleMod.ticks;
+			this.nextRow = -this.reach;
+		}
+	}
+
+	private static Job job;
+
 	private ArenaManager() {}
 
 	// ---------------------------------------------------------------- saving
@@ -72,6 +120,7 @@ public final class ArenaManager {
 		ASSIGN.clear();
 		topic = "";
 		topicColor = "red";
+		job = null;
 		file = server.getWorldPath(LevelResource.ROOT).resolve("buildbattle_arena.json");
 		if (!Files.exists(file)) return;
 		try {
@@ -160,12 +209,46 @@ public final class ArenaManager {
 		return exists && key.equals(dimKey) && pos.getX() == cx && pos.getY() == floorY + HEIGHT + 3 && pos.getZ() == cz;
 	}
 
+	// ---------------------------------------------------------------- world settings
+
+	private static void firstOk(MinecraftServer server, String... commands) {
+		for (String command : commands) {
+			if (BuildBattleMod.ok(server, command)) return;
+		}
+	}
+
+	/** No natural mob spawning, every mob killed, and keep inventory on. */
+	private static void prepareWorld(MinecraftServer server) {
+		// the game renamed these rules, so try the new names and then the old ones
+		firstOk(server, "gamerule keep_inventory true", "gamerule minecraft:keep_inventory true",
+				"gamerule keepInventory true");
+		firstOk(server, "gamerule spawn_mobs false", "gamerule minecraft:spawn_mobs false",
+				"gamerule doMobSpawning false");
+		BuildBattleMod.ok(server, "gamerule spawn_monsters false");
+
+		// every mob goes (displays, armor stands, frames and paintings stay, so the topic text is not affected)
+		BuildBattleMod.ok(server, "kill @e[type=!minecraft:player,type=!minecraft:item_display,"
+				+ "type=!minecraft:text_display,type=!minecraft:block_display,type=!minecraft:interaction,"
+				+ "type=!minecraft:marker,type=!minecraft:armor_stand,type=!minecraft:item_frame,"
+				+ "type=!minecraft:glow_item_frame,type=!minecraft:painting]");
+	}
+
 	// ---------------------------------------------------------------- /buildbattlearena setup
+
+	private static int sizeFactor(String size) {
+		return switch (size) {
+			case "small" -> 29;
+			case "medium" -> 45;
+			case "large" -> 65;
+			case "extra_large" -> 90;
+			default -> 125;
+		};
+	}
 
 	/**
 	 * What belongs at one spot of the floor plan, as seen from above:
 	 * "B" = the bedrock ring on the ground, "W:color" = a tall wall along a plot boundary,
-	 * "F:color" = the colored ground of a plot, null = outside the arena.
+	 * "G" = the grass floor of the plots, null = outside the arena.
 	 */
 	private static String cellAt(int dx, int dz, int r, int n, double sector, List<String> colors) {
 		double d = Math.sqrt((double) dx * dx + (double) dz * dz);
@@ -181,11 +264,7 @@ public final class ArenaManager {
 				if (along > 0 && across < 0.6) return "W:" + colors.get(k);
 			}
 		}
-
-		double angle = Math.atan2(dz, dx);
-		if (angle < 0) angle += 2 * Math.PI;
-		int index = Math.min(n - 1, (int) (angle / sector));
-		return "F:" + colors.get(index);
+		return "G";
 	}
 
 	/** Builds one straight stretch (along x) of the floor plan. */
@@ -198,9 +277,25 @@ public final class ArenaManager {
 			block = "minecraft:" + cell.substring(2) + "_concrete";
 			topY = top; // the wall goes all the way up
 		} else {
-			block = "minecraft:" + cell.substring(2) + "_concrete";
+			block = "minecraft:grass_block";
 		}
 		BuildBattleMod.ok(server, in + "fill " + xa + " " + ground + " " + z + " " + xb + " " + topY + " " + z + " " + block);
+	}
+
+	private static void buildRow(MinecraftServer server, Job j, int dz) {
+		String in = "execute in " + j.dimId + " run ";
+		String current = null;
+		int start = 0;
+		for (int dx = -j.reach; dx <= j.reach + 1; dx++) {
+			String cell = dx <= j.reach ? cellAt(dx, dz, j.r, j.n, j.sector, j.colors) : null;
+			if (!Objects.equals(cell, current)) {
+				if (current != null) {
+					buildRun(server, in, j.x0 + start, j.x0 + dx - 1, j.z0 + dz, j.ground, j.top, current);
+				}
+				current = cell;
+				start = dx;
+			}
+		}
 	}
 
 	/** One block of the round pad: bedrock edge, bedrock center, plot colors in between. */
@@ -245,12 +340,17 @@ public final class ArenaManager {
 				+ " buildbattle:build_battle_pipe");
 	}
 
-	public static BuildBattleMod.Result setup(MinecraftServer server, ServerPlayer player, List<String> colors) {
+	/** Starts building the arena. Big ones take a moment: first the ground loads, then it is built row by row. */
+	public static BuildBattleMod.Result setup(MinecraftServer server, ServerPlayer player, String size,
+											  List<String> colors) {
 		ensureLoaded(server);
+		if (job != null) {
+			return new BuildBattleMod.Result(false, "An arena is already being built. Wait until it is done.");
+		}
 		int n = colors.size();
 		if (n < 2 || n > 8) return new BuildBattleMod.Result(false, "Use between 2 and 8 colors.");
 
-		int r = (int) Math.round(29 * Math.sqrt(n)); // 3 plots: 50 blocks from the middle, like the template
+		int r = (int) Math.round(sizeFactor(size) * Math.sqrt(n));
 		BlockPos p = player.blockPosition();
 		int x0 = p.getX();
 		int z0 = p.getZ();
@@ -258,50 +358,97 @@ public final class ArenaManager {
 		int top = Math.min(300, ground + HEIGHT);  // the top of the walls
 		String key = player.level().dimension().toString();
 		String id = BuildBattleMod.dimId(key);
-		String in = "execute in " + id + " run ";
-		double sector = 2 * Math.PI / n;
+		int reach = r + 2;
 
+		prepareWorld(server);
 		BuildBattleMod.ok(server, "kill @e[tag=buildbattle_pipe]");
 
-		// the floor plan, one row at a time, joining neighbouring spots of the same kind into one fill
-		int reach = r + 2;
-		for (int dz = -reach; dz <= reach; dz++) {
-			String current = null;
-			int start = 0;
-			for (int dx = -reach; dx <= reach + 1; dx++) {
-				String cell = dx <= reach ? cellAt(dx, dz, r, n, sector, colors) : null;
-				if (!Objects.equals(cell, current)) {
-					if (current != null) {
-						buildRun(server, in, x0 + start, x0 + dx - 1, z0 + dz, ground, top, current);
-					}
-					current = cell;
-					start = dx;
-				}
+		// load every chunk the arena covers (one command holds at most 256 chunks, so it goes in tiles)
+		List<int[]> tiles = new ArrayList<>();
+		for (int tx = x0 - reach; tx <= x0 + reach; tx += 192) {
+			for (int tz = z0 - reach; tz <= z0 + reach; tz += 192) {
+				int[] tile = {tx, tz, Math.min(tx + 191, x0 + reach), Math.min(tz + 191, z0 + reach)};
+				tiles.add(tile);
+				BuildBattleMod.ok(server, "execute in " + id + " run forceload add "
+						+ tile[0] + " " + tile[1] + " " + tile[2] + " " + tile[3]);
 			}
 		}
 
-		buildCenter(server, in, x0, z0, ground, top, n, sector, colors);
+		job = new Job(player.getUUID(), key, id, x0, z0, ground, top, r, n, colors, tiles);
+		return new BuildBattleMod.Result(true, "Building a " + size.replace('_', ' ') + " arena: " + n + " plots, "
+				+ (2 * r + 1) + " blocks across. This takes a moment, and I'll tell you when it is ready.");
+	}
 
-		// onto the ground of the first plot
-		double a = 0.5 * sector;
-		BuildBattleMod.ok(server, in + "tp " + player.getUUID() + " "
-				+ BuildBattleMod.num(x0 + 0.5 + 10 * Math.cos(a)) + " " + (ground + 1) + " "
-				+ BuildBattleMod.num(z0 + 0.5 + 10 * Math.sin(a)));
+	private static boolean allLoaded(MinecraftServer server, Job j) {
+		for (int[] t : j.tiles) {
+			int[] xs = {t[0], t[2]};
+			int[] zs = {t[1], t[3]};
+			for (int x : xs) {
+				for (int z : zs) {
+					if (!BuildBattleMod.ok(server, "execute in " + j.dimId + " if loaded " + x + " " + j.ground + " " + z)) {
+						return false;
+					}
+				}
+			}
+		}
+		return true;
+	}
+
+	/** Called every server tick: moves the arena that is being built along. */
+	public static void tick(MinecraftServer server) {
+		Job j = job;
+		if (j == null) return;
+
+		if (j.phase == 0) {
+			if (BuildBattleMod.ticks % 10 != 0) return;
+			// go ahead when the ground is loaded, or after a minute at the latest
+			if (allLoaded(server, j) || BuildBattleMod.ticks - j.startedAt > 1200) j.phase = 1;
+			return;
+		}
+
+		int rows = 0;
+		while (j.nextRow <= j.reach && rows < ROWS_PER_TICK) {
+			buildRow(server, j, j.nextRow);
+			j.nextRow++;
+			rows++;
+		}
+		if (j.nextRow > j.reach) finish(server, j);
+	}
+
+	private static void finish(MinecraftServer server, Job j) {
+		String in = "execute in " + j.dimId + " run ";
+		buildCenter(server, in, j.x0, j.z0, j.ground, j.top, j.n, j.sector, j.colors);
 
 		exists = true;
-		dimKey = key;
-		dimId = id;
-		cx = x0;
-		floorY = ground;
-		cz = z0;
-		radius = r;
+		dimKey = j.dimKey;
+		dimId = j.dimId;
+		cx = j.x0;
+		floorY = j.ground;
+		cz = j.z0;
+		radius = j.r;
 		PLOT_COLORS.clear();
-		PLOT_COLORS.addAll(colors);
+		PLOT_COLORS.addAll(j.colors);
 		ASSIGN.clear();
 		save();
 
-		return new BuildBattleMod.Result(true, "Arena built: " + n + " plots, " + (2 * r + 1)
-				+ " blocks across, walls " + (top - ground) + " high. Next: /buildbattlearena assign");
+		// onto the ground of the first plot
+		ServerPlayer owner = server.getPlayerList().getPlayer(j.owner);
+		if (owner != null) {
+			double a = 0.5 * j.sector;
+			BuildBattleMod.ok(server, in + "tp " + j.owner + " "
+					+ BuildBattleMod.num(j.x0 + 0.5 + 10 * Math.cos(a)) + " " + (j.ground + 1) + " "
+					+ BuildBattleMod.num(j.z0 + 0.5 + 10 * Math.sin(a)));
+			BuildBattleMod.ok(server, "tellraw " + j.owner + " {text:\"The arena is ready! Next: /buildbattlearena assign\","
+					+ "color:\"green\",bold:true}");
+		}
+
+		// the ground does not need to stay loaded any more
+		for (int[] t : j.tiles) {
+			BuildBattleMod.ok(server, in + "forceload remove " + t[0] + " " + t[1] + " " + t[2] + " " + t[3]);
+		}
+
+		prepareWorld(server); // anything that spawned while it was being built
+		job = null;
 	}
 
 	// ---------------------------------------------------------------- /buildbattlearena assign
@@ -310,7 +457,7 @@ public final class ArenaManager {
 		ensureLoaded(server);
 		if (!exists) {
 			return new BuildBattleMod.Result(false,
-					"There is no arena yet. Stand on flat ground and run /buildbattlearena setup <colors>.");
+					"There is no arena yet. Stand on flat ground and run /buildbattlearena setup <size> <colors>.");
 		}
 
 		List<ServerPlayer> players = new ArrayList<>();
@@ -330,7 +477,8 @@ public final class ArenaManager {
 			ServerPlayer p = players.get(i);
 			ASSIGN.put(p.getUUID(), i);
 
-			double a = (i + 0.5) * sector;
+			// next to the wall that has this plot's color (the wall at the start of the plot)
+			double a = i * sector + Math.min(sector * 0.4, 6.0 / (0.6 * radius));
 			double x = cx + 0.5 + 0.6 * radius * Math.cos(a);
 			double z = cz + 0.5 + 0.6 * radius * Math.sin(a);
 			BuildBattleMod.ok(server, in + "tp " + p.getUUID() + " " + BuildBattleMod.num(x) + " " + (floorY + 1)
