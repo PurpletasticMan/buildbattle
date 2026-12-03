@@ -104,6 +104,7 @@ public class BuildBattleMod implements ModInitializer {
 			TASKS.removeAll(due);
 			for (Task t : due) ok(server, t.command());
 		}
+		ArenaManager.tick(server);
 		ZoneManager.tick(server);
 	}
 
@@ -112,14 +113,17 @@ public class BuildBattleMod implements ModInitializer {
 	private static void register(CommandDispatcher<CommandSourceStack> d) {
 		dispatcher = d;
 
-		// /buildbattlearena setup <color1> <color2> [... <color8>]   (a color can be used more than once)
+		// /buildbattlearena setup <size> <color1> <color2> [... <color8>]   (a color can be used more than once)
 		// /buildbattlearena assign
 		// /buildbattlearena topic <text>
 		// /buildbattlearena topiccolor <color>
 		// /buildbattlearena settopic <color> <text>
 		d.register(Commands.literal("buildbattlearena")
 				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
-				.then(Commands.literal("setup").then(colorChain(1)))
+				.then(Commands.literal("setup")
+						.then(Commands.argument("size", StringArgumentType.word())
+								.suggests((c, b) -> SharedSuggestionProvider.suggest(ArenaManager.SIZES.stream(), b))
+								.then(colorChain(1))))
 				.then(Commands.literal("assign").executes(BuildBattleMod::assign))
 				.then(Commands.literal("topic")
 						.then(Commands.argument("text", StringArgumentType.greedyString())
@@ -188,6 +192,13 @@ public class BuildBattleMod implements ModInitializer {
 		CommandSourceStack source = ctx.getSource();
 		ServerPlayer player = source.getPlayerOrException();
 
+		String size = StringArgumentType.getString(ctx, "size").toLowerCase(Locale.ROOT);
+		if (!ArenaManager.SIZES.contains(size)) {
+			source.sendFailure(Component.literal("Unknown size '" + size + "'. Options: "
+					+ String.join(", ", ArenaManager.SIZES)));
+			return 0;
+		}
+
 		List<String> colors = new ArrayList<>();
 		for (int i = 1; i <= 8; i++) {
 			try {
@@ -203,7 +214,7 @@ public class BuildBattleMod implements ModInitializer {
 				return 0;
 			}
 		}
-		return reply(source, ArenaManager.setup(source.getServer(), player, colors));
+		return reply(source, ArenaManager.setup(source.getServer(), player, size, colors));
 	}
 
 	private static int assign(CommandContext<CommandSourceStack> ctx) {
